@@ -510,6 +510,25 @@ function WarehousePage({ onBack, canEditWarehouse }) {
     }
   }
 
+  async function deleteOrderFromList(order) {
+    setSaving(true);
+    setError('');
+    try {
+      const endpoint = order.allocationId
+        ? `${API_ROOT}/api/warehouses/${selectedShelf._id}/orders/${encodeURIComponent(order.allocationId)}`
+        : `${API_ROOT}/api/warehouses/${selectedShelf._id}/slots/${encodeURIComponent(order.positions[0])}`;
+      const response = await fetch(endpoint, { method: 'DELETE', headers: { Authorization: `Bearer ${token()}` } });
+      const result = await readApiJson(response);
+      if (!response.ok) throw new Error(result.message || 'Không xóa được đơn hàng.');
+      applyShelfUpdate(result);
+      void refreshZeroStockOrders();
+    } catch (requestError) {
+      setError(requestError.message || 'Không xóa được đơn hàng.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const changeWarehouse = name => { setQuery(''); setSelectedShelfId(''); setSelectedPositions([]); setMovingOrder(null); setMovingFromPosition(''); setWarehouse(name); };
   const handleSearch = value => {
     setQuery(value);
@@ -592,7 +611,7 @@ function WarehousePage({ onBack, canEditWarehouse }) {
             {selectedOrderGroups.length ? selectedOrderGroups.map((order, index) => <div className={`warehouse-selected-order${isZeroStockShortageOrder(order) ? ' zero-stock-shortage' : ''}`} key={order.allocationId || `${order.orderNo}-${order.po}-${order.style}-${index}`}>
               <div className="warehouse-selected-order-info"><span><strong>{order.po || order.orderNo || order.style || order.itemCode}</strong>{order.style && order.po && <small> · {order.style}</small>}<small> · SL {order.quantity ?? 0}</small></span>
               <span className="warehouse-selected-order-positions">{[...new Set(order.positions)].join(', ')}</span></div>
-              {canEditWarehouse && <div className="warehouse-selected-order-actions"><Button size="small" onClick={() => openEditSelectedOrder(order)}>Sửa</Button><Button size="small" disabled={selectedPositions.length !== 1 || !order.positions.includes(selectedPositions[0])} onClick={() => startMovingOrder(order)}>Chuyển ô</Button></div>}
+              {canEditWarehouse && <div className="warehouse-selected-order-actions"><Button size="small" onClick={() => openEditSelectedOrder(order)}>Sửa</Button><Button size="small" disabled={selectedPositions.length !== 1 || !order.positions.includes(selectedPositions[0])} onClick={() => startMovingOrder(order)}>Chuyển ô</Button><Popconfirm title="Xóa đơn hàng khỏi ô đang lưu?" okText="Xóa" cancelText="Hủy" onConfirm={() => deleteOrderFromList(order)}><Button size="small" danger loading={saving}>Xóa đơn</Button></Popconfirm></div>}
             </div>) : <div className="warehouse-selected-order-empty">Các ô đang chọn hiện chưa có đơn hàng.</div>}
           </div>}
           {selectedShelf.slots.length > 0 && <div className="warehouse-stock-summary">Đang lưu {[...new Set(selectedShelf.slots.map(slot => slot.position))].length} ô có hàng · {selectedShelf.slots.length} đơn hàng</div>}
