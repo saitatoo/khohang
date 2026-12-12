@@ -15,19 +15,24 @@ export function normalizeOrderValue(value) {
 }
 
 function headerIndex(row, matches) {
-  let found = 0;
+  let exact = 0;
+  let partial = 0;
   row.eachCell({ includeEmpty: true }, (cell, column) => {
     const value = normalizeOrderValue(cellText(row, column));
-    if (matches.some(match => value.includes(normalizeOrderValue(match)))) found = column;
+    if (!value) return;
+    const normalizedMatches = matches.map(normalizeOrderValue);
+    if (normalizedMatches.includes(value)) exact = exact || column;
+    else if (normalizedMatches.some(match => value.includes(match))) partial = partial || column;
   });
-  return found;
+  return exact || partial;
 }
 
 function findHeader(worksheet) {
   for (let rowNumber = 1; rowNumber <= Math.min(worksheet.rowCount, 40); rowNumber += 1) {
     const row = worksheet.getRow(rowNumber);
     const columns = {
-      stt: headerIndex(row, ['stt']),
+      stt: headerIndex(row, ['stt']) || 2,
+      customer: headerIndex(row, ['khachhang', '客户', '客戶', 'customer']) || 3,
       orderNo: headerIndex(row, ['汇鑫指令号', 'sochilenh']),
       po: headerIndex(row, ['冠军po', 'po']),
       style: headerIndex(row, ['型体号', 'hinh the', 'style']),
@@ -82,6 +87,7 @@ async function parseWorkbook(buffer) {
     const order = {
       rowNumber,
       stt: cellText(row, columns.stt),
+      customer: cellText(row, columns.customer),
       orderNo: cellText(row, columns.orderNo),
       po: cellText(row, columns.po),
       style: cellText(row, columns.style),

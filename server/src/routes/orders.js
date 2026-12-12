@@ -50,7 +50,13 @@ router.get('/', requireAuth, async (req, res, next) => {
   try {
     const style = normalizeOrderValue(req.query.style);
     const po = normalizeOrderValue(req.query.po);
-    if (!style && !po) return res.status(400).json({ message: 'Nhập hình thể hoặc PO để tra cứu.' });
+    const stockOnly = req.query.stockOnly === 'true';
+    const customer = String(req.query.customer || '').trim().toUpperCase();
+    const allowedCustomers = ['DC', 'HE', 'SK', 'CA', 'SW'];
+    if (customer && !allowedCustomers.includes(customer)) {
+      return res.status(400).json({ message: 'Khách hàng không hợp lệ.' });
+    }
+    if (!style && !po && !stockOnly && !customer) return res.status(400).json({ message: 'Nhập Hình thể, PO hoặc chọn bộ lọc để tra cứu.' });
 
     const state = await OrderSyncState.findById('orders').lean();
     if (!state?.activeVersion) {
@@ -60,10 +66,15 @@ router.get('/', requireAuth, async (req, res, next) => {
     const conditions = [{ syncVersion: state.activeVersion }];
     if (style) conditions.push({ normalizedStyle: { $regex: style } });
     if (po) conditions.push({ normalizedPo: { $regex: po } });
-    const orders = await Order.find({ $and: conditions })
-      .sort({ rowNumber: 1 })
-      .limit(500)
-      .lean();
+    if (customer) conditions.push({ customer: new RegExp(`^${customer}$`, 'i') });
+    const orderQuery = Order.find({ $and: conditions }).sort({ rowNumber: 1 });
+    const matches = stockOnly ? await orderQuery.lean() : await orderQuery.limit(500).lean();
+    const orders = (stockOnly
+      ? matches.filter(order => {
+        const stock = Number(String(order.stock ?? '').replace(/[\s,]/g, ''));
+        return Number.isFinite(stock) && stock > 0;
+      })
+      : matches).slice(0, 500);
     res.json({
       orders: orders.map(({ _id, syncVersion, normalizedPo, normalizedStyle, sourceFileId, ...order }) => ({ ...order, id: `${order.rowNumber}-${order.po}-${order.style}` })),
       source: { name: state.sourceFileName, modifiedTime: state.sourceModifiedTime, syncedAt: state.syncedAt },

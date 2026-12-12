@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
-import { Button, Card, ConfigProvider, Dropdown, Empty, Input, Modal, Popconfirm, QRCode, Spin, Switch, Table, Typography } from 'antd';
+import { Button, Card, ConfigProvider, Dropdown, Empty, Input, Modal, Popconfirm, QRCode, Select, Spin, Switch, Table, Typography } from 'antd';
 
 // The frontend and API share one origin on Vercel, so API requests use /api directly.
 const API_ROOT = '';
@@ -108,6 +108,7 @@ const orderRowClass = record => {
 
 const orderColumns = [
   { title: 'STT', dataIndex: 'stt', key: 'stt', width: 45 },
+  { title: 'Khách hàng', dataIndex: 'customer', key: 'customer', width: 90 },
   { title: 'PO', dataIndex: 'po', key: 'po', width: 100 },
   { title: 'Hình thể', dataIndex: 'style', key: 'style', width: 110 },
   { title: 'SL đơn hàng', dataIndex: 'quantity', key: 'quantity', width: 80 },
@@ -125,7 +126,7 @@ const orderColumns = [
 
 function WarehousePage({ onBack, canEditWarehouse }) {
   const [warehouse, setWarehouse] = useState('Kho 2');
-  const [shelves, setShelves] = useState([]);
+  const [allShelves, setAllShelves] = useState([]);
   const [zeroStockShortageOrders, setZeroStockShortageOrders] = useState([]);
   const [selectedShelfId, setSelectedShelfId] = useState('');
   const [query, setQuery] = useState('');
@@ -148,13 +149,35 @@ function WarehousePage({ onBack, canEditWarehouse }) {
   const [selectedCatalogOrder, setSelectedCatalogOrder] = useState(null);
   const [slotSearchBusy, setSlotSearchBusy] = useState(false);
   const [slotSearchError, setSlotSearchError] = useState('');
+  const [inventoryLookupOpen, setInventoryLookupOpen] = useState(false);
+  const [inventoryLookupPo, setInventoryLookupPo] = useState('');
+  const [inventoryLookupStyle, setInventoryLookupStyle] = useState('');
+  const [inventoryLookupStockOnly, setInventoryLookupStockOnly] = useState(false);
+  const [inventoryLookupCustomer, setInventoryLookupCustomer] = useState('');
+  const [inventoryLookupResults, setInventoryLookupResults] = useState([]);
+  const [inventoryLookupBusy, setInventoryLookupBusy] = useState(false);
+  const [inventoryLookupError, setInventoryLookupError] = useState('');
   const token = () => localStorage.getItem('gom_token');
+  const shelves = allShelves.filter(shelf => shelf.warehouse === warehouse);
   const selectedShelf = shelves.find(item => item._id === selectedShelfId) || shelves[0];
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const positionCode = (level, position) => `R${level + 1}-C${String(position + 1).padStart(2, '0')}`;
   const matchesShelf = shelf => normalizedQuery && `${shelf.code} ${shelf.slots.map(slot => `${slot.position} ${slot.orderNo} ${slot.po} ${slot.style} ${slot.itemCode} ${slot.itemName} ${slot.supplier}`).join(' ')}`.toLocaleLowerCase().includes(normalizedQuery);
   const matchesSlot = (shelf, position, slot) => normalizedQuery && `${shelf.code}-${position} ${slot?.orderNo || ''} ${slot?.po || ''} ${slot?.style || ''} ${slot?.itemCode || ''} ${slot?.itemName || ''} ${slot?.supplier || ''}`.toLocaleLowerCase().includes(normalizedQuery);
   const isZeroStockShortageOrder = slot => zeroStockShortageOrders.includes(`${normalizeOrderKey(slot?.po)}|${normalizeOrderKey(slot?.style)}`);
+  const isOrderStoredInWarehouse = order => allShelves.some(shelf => shelf.slots.some(slot => {
+    const orderPo = normalizeOrderKey(order.po);
+    const orderStyle = normalizeOrderKey(order.style);
+    if (orderPo && orderStyle) return orderPo === normalizeOrderKey(slot.po) && orderStyle === normalizeOrderKey(slot.style);
+    if (orderPo) return orderPo === normalizeOrderKey(slot.po);
+    if (orderStyle) return orderStyle === normalizeOrderKey(slot.style);
+    const orderNumber = normalizeOrderKey(order.orderNo);
+    return orderNumber && orderNumber === normalizeOrderKey(slot.orderNo);
+  }));
+  const inventoryOrderRowClass = order => [
+    orderRowClass(order),
+    isOrderStoredInWarehouse(order) ? 'warehouse-inventory-present-row' : '',
+  ].filter(Boolean).join(' ');
   const searchResults = normalizedQuery ? shelves.flatMap(shelf => {
     const matchingSlots = shelf.slots.filter(slot => matchesSlot(shelf, slot.position, slot));
     const groups = new Map();
@@ -181,33 +204,35 @@ function WarehousePage({ onBack, canEditWarehouse }) {
   const kho1SideShelves = ['K13', 'K14'].map(code => shelves.find(shelf => shelf.code === code)).filter(Boolean);
   const kho1BottomShelves = shelves.slice(4).filter(shelf => !['K13', 'K14'].includes(shelf.code));
 
-  async function loadShelves(currentWarehouse = warehouse) {
+  async function loadShelves() {
     setLoading(true);
     try {
       const headers = { Authorization: `Bearer ${token()}` };
-      const [response, zeroOrdersResponse] = await Promise.all([
-        fetch(`${API_ROOT}/api/warehouses?warehouse=${encodeURIComponent(currentWarehouse)}`, { headers }),
+      const [kho1Response, kho2Response, zeroOrdersResponse] = await Promise.all([
+        fetch(`${API_ROOT}/api/warehouses?warehouse=Kho%201`, { headers }),
+        fetch(`${API_ROOT}/api/warehouses?warehouse=Kho%202`, { headers }),
         fetch(`${API_ROOT}/api/orders/warehouse-zero-orders`, { headers }),
       ]);
-      const [result, zeroOrdersResult] = await Promise.all([readApiJson(response), readApiJson(zeroOrdersResponse)]);
-      if (!response.ok) throw new Error(result.message || 'Không tải được danh sách kệ.');
+      const [kho1Result, kho2Result, zeroOrdersResult] = await Promise.all([readApiJson(kho1Response), readApiJson(kho2Response), readApiJson(zeroOrdersResponse)]);
+      if (!kho1Response.ok) throw new Error(kho1Result.message || 'Không tải được danh sách kệ Kho 1.');
+      if (!kho2Response.ok) throw new Error(kho2Result.message || 'Không tải được danh sách kệ Kho 2.');
       if (!zeroOrdersResponse.ok) throw new Error(zeroOrdersResult.message || 'Không tải được trạng thái đơn hàng.');
-      setShelves(result);
+      const loadedShelves = [...kho1Result, ...kho2Result];
+      setAllShelves(loadedShelves);
       setZeroStockShortageOrders([...new Set((zeroOrdersResult.orders || []).map(order => `${order.po}|${order.style}`))]);
-      setSelectedShelfId(current => result.some(item => item._id === current) ? current : result[0]?._id || '');
+      setSelectedShelfId(current => loadedShelves.some(item => item._id === current) ? current : loadedShelves.find(item => item.warehouse === warehouse)?._id || '');
       setError('');
     } catch (requestError) {
-      setError(requestError.message || 'Không tải được danh sách kệ.');
+      setError(requestError.message || 'Không tải được danh sách kệ kho.');
     } finally {
       setLoading(false);
     }
   }
-
   // Order mutations return the updated shelf, so keep the warehouse view in sync
   // from that response instead of fetching every shelf again.
   function applyShelfUpdate(updatedShelf) {
     if (!updatedShelf?._id) return;
-    setShelves(current => current.map(shelf => shelf._id === updatedShelf._id ? updatedShelf : shelf));
+    setAllShelves(current => current.map(shelf => shelf._id === updatedShelf._id ? updatedShelf : shelf));
   }
 
   async function refreshZeroStockOrders() {
@@ -218,7 +243,7 @@ function WarehousePage({ onBack, canEditWarehouse }) {
     } catch { /* Keep the current indicators if the lightweight refresh fails. */ }
   }
 
-  useEffect(() => { void loadShelves(warehouse); }, [warehouse]);
+  useEffect(() => { void loadShelves(); }, []);
 
   function openNewShelf() {
     setEditingShelfId('');
@@ -473,6 +498,32 @@ function WarehousePage({ onBack, canEditWarehouse }) {
     }
   }
 
+  async function searchInventoryOrders(event) {
+    event.preventDefault();
+    const params = new URLSearchParams({ po: inventoryLookupPo.trim(), style: inventoryLookupStyle.trim() });
+    if (inventoryLookupStockOnly) params.set('stockOnly', 'true');
+    if (inventoryLookupCustomer) params.set('customer', inventoryLookupCustomer);
+    if (!inventoryLookupPo.trim() && !inventoryLookupStyle.trim() && !inventoryLookupStockOnly && !inventoryLookupCustomer) {
+      setInventoryLookupError('Nhập PO, Hình thể hoặc chọn bộ lọc để tìm đơn hàng.');
+      setInventoryLookupResults([]);
+      return;
+    }
+    setInventoryLookupBusy(true);
+    setInventoryLookupError('');
+    try {
+      const response = await fetch(`${API_ROOT}/api/orders?${params}`, { headers: { Authorization: `Bearer ${token()}` } });
+      const result = await readApiJson(response);
+      if (!response.ok) throw new Error(result.message || 'Không tìm được đơn hàng.');
+      setInventoryLookupResults(result.orders || []);
+      if (!result.orders?.length) setInventoryLookupError('Không tìm thấy đơn hàng tồn kho phù hợp.');
+    } catch (requestError) {
+      setInventoryLookupResults([]);
+      setInventoryLookupError(requestError.message || 'Không tìm được đơn hàng.');
+    } finally {
+      setInventoryLookupBusy(false);
+    }
+  }
+
   function chooseCatalogOrder(order) {
     setSelectedCatalogOrder(order);
     setSlotSearchError('');
@@ -619,6 +670,24 @@ function WarehousePage({ onBack, canEditWarehouse }) {
         {warehouse !== 'Kho 1' && !loading && shelves.length > 2 && <div className="warehouse-bottom-shelves">{shelves.slice(2).map(renderShelfCard)}</div>}
       </div>
 
+      <section className="warehouse-inventory-lookup">
+        <Button className="search-button" type="primary" icon={<SearchIcon />} onClick={() => { setInventoryLookupOpen(value => !value); setInventoryLookupError(''); }}>Tìm đơn hàng</Button>
+        {inventoryLookupOpen && <form className="lookup-form" onSubmit={searchInventoryOrders}>
+          <label htmlFor="inventory-style-search">Hình thể</label>
+          <Input id="inventory-style-search" value={inventoryLookupStyle} onChange={event => setInventoryLookupStyle(event.target.value)} placeholder="Nhập Hình thể / Style" allowClear />
+          <label htmlFor="inventory-po-search">PO</label>
+          <Input id="inventory-po-search" value={inventoryLookupPo} onChange={event => setInventoryLookupPo(event.target.value)} placeholder="Nhập mã PO" allowClear />
+          <label htmlFor="inventory-stock-filter">Tồn kho</label>
+          <Select id="inventory-stock-filter" value={inventoryLookupStockOnly ? 'in-stock' : 'all'} onChange={value => setInventoryLookupStockOnly(value === 'in-stock')} options={[{ value: 'all', label: 'Tất cả đơn' }, { value: 'in-stock', label: 'Chỉ đơn tồn kho' }]} />
+          <label htmlFor="inventory-customer-filter">Khách hàng</label>
+          <Select id="inventory-customer-filter" value={inventoryLookupCustomer || undefined} onChange={value => setInventoryLookupCustomer(value || '')} placeholder="Tất cả khách hàng" allowClear options={['DC', 'HE', 'SK', 'CA', 'SW'].map(value => ({ value, label: value }))} />
+          <Button className="search-button" type="primary" htmlType="submit" loading={inventoryLookupBusy} icon={<SearchIcon />}>Tìm</Button>
+        </form>}
+        {inventoryLookupError && <div className="auth-error lookup-error" role="alert">{inventoryLookupError}</div>}
+        <div className="orders-table-wrap">
+          <Table className="orders-table" columns={orderColumns} dataSource={inventoryLookupResults} rowKey="id" rowClassName={inventoryOrderRowClass} pagination={false} scroll={{ x: 1305 }} loading={inventoryLookupBusy} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Nhập PO, Hình thể hoặc chọn bộ lọc để tìm đơn hàng." /> }} />
+        </div>
+      </section>
       <Modal title={editingShelfId ? 'Sửa kệ hàng' : 'Thêm kệ hàng'} open={dialog === 'shelf'} onCancel={() => setDialog('')} footer={null} destroyOnClose>
         <form className="warehouse-form" onSubmit={saveShelf}>
           <label>Mã kệ<Input value={shelfForm.code} onChange={event => setShelfForm({ ...shelfForm, code: event.target.value })} placeholder="Ví dụ: K04" required maxLength={16} /></label>

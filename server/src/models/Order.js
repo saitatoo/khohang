@@ -4,6 +4,7 @@ const orderSchema = new mongoose.Schema({
   syncVersion: { type: String, required: true, index: true },
   rowNumber: { type: Number, required: true },
   stt: { type: String, default: '' },
+  customer: { type: String, default: '' },
   sourceFileId: { type: String, required: true },
   orderNo: { type: String, default: '' },
   po: { type: String, default: '' },
