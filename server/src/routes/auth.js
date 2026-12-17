@@ -13,6 +13,7 @@ function publicUser(user) {
     email: user.email,
     isAdmin: Boolean(adminEmail && user.email.toLowerCase() === adminEmail),
     canManageWarehouse: Boolean(user.canManageWarehouse),
+    canUploadStyleImages: Boolean(user.canUploadStyleImages),
   };
 }
 

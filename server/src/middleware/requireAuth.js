@@ -44,6 +44,18 @@ export async function requireWarehouseEditor(req, res, next) {
   }
 }
 
+export async function requireStyleImageViewer(req, res, next) {
+  try {
+    const user = await User.findById(req.auth?.sub).select('email canUploadStyleImages');
+    if (!user) return res.status(401).json({ message: 'Tài khoản không còn tồn tại.' });
+    const adminEmail = String(process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+    if (user.canUploadStyleImages || (adminEmail && user.email.toLowerCase() === adminEmail)) return next();
+    return res.status(403).json({ message: 'Bạn chưa được cấp quyền tra cứu ảnh theo hình thể.' });
+  } catch (error) {
+    next(error);
+  }
+}
+
 export function createToken(user) {
   const jwtSecret = getJwtSecret();
   if (!jwtSecret) throw new Error('JWT_SECRET phải được cấu hình khi chạy production.');

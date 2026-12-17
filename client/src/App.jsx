@@ -152,8 +152,6 @@ function WarehousePage({ onBack, canEditWarehouse }) {
   const [inventoryLookupOpen, setInventoryLookupOpen] = useState(false);
   const [inventoryLookupPo, setInventoryLookupPo] = useState('');
   const [inventoryLookupStyle, setInventoryLookupStyle] = useState('');
-  const [inventoryLookupStockOnly, setInventoryLookupStockOnly] = useState(false);
-  const [inventoryLookupCustomer, setInventoryLookupCustomer] = useState('');
   const [inventoryLookupResults, setInventoryLookupResults] = useState([]);
   const [inventoryLookupBusy, setInventoryLookupBusy] = useState(false);
   const [inventoryLookupError, setInventoryLookupError] = useState('');
@@ -501,9 +499,7 @@ function WarehousePage({ onBack, canEditWarehouse }) {
   async function searchInventoryOrders(event) {
     event.preventDefault();
     const params = new URLSearchParams({ po: inventoryLookupPo.trim(), style: inventoryLookupStyle.trim() });
-    if (inventoryLookupStockOnly) params.set('stockOnly', 'true');
-    if (inventoryLookupCustomer) params.set('customer', inventoryLookupCustomer);
-    if (!inventoryLookupPo.trim() && !inventoryLookupStyle.trim() && !inventoryLookupStockOnly && !inventoryLookupCustomer) {
+    if (!inventoryLookupPo.trim() && !inventoryLookupStyle.trim()) {
       setInventoryLookupError('Nhập PO, Hình thể hoặc chọn bộ lọc để tìm đơn hàng.');
       setInventoryLookupResults([]);
       return;
@@ -677,10 +673,6 @@ function WarehousePage({ onBack, canEditWarehouse }) {
           <Input id="inventory-style-search" value={inventoryLookupStyle} onChange={event => setInventoryLookupStyle(event.target.value)} placeholder="Nhập Hình thể / Style" allowClear />
           <label htmlFor="inventory-po-search">PO</label>
           <Input id="inventory-po-search" value={inventoryLookupPo} onChange={event => setInventoryLookupPo(event.target.value)} placeholder="Nhập mã PO" allowClear />
-          <label htmlFor="inventory-stock-filter">Tồn kho</label>
-          <Select id="inventory-stock-filter" value={inventoryLookupStockOnly ? 'in-stock' : 'all'} onChange={value => setInventoryLookupStockOnly(value === 'in-stock')} options={[{ value: 'all', label: 'Tất cả đơn' }, { value: 'in-stock', label: 'Chỉ đơn tồn kho' }]} />
-          <label htmlFor="inventory-customer-filter">Khách hàng</label>
-          <Select id="inventory-customer-filter" value={inventoryLookupCustomer || undefined} onChange={value => setInventoryLookupCustomer(value || '')} placeholder="Tất cả khách hàng" allowClear options={['DC', 'HE', 'SK', 'CA', 'SW'].map(value => ({ value, label: value }))} />
           <Button className="search-button" type="primary" htmlType="submit" loading={inventoryLookupBusy} icon={<SearchIcon />}>Tìm</Button>
         </form>}
         {inventoryLookupError && <div className="auth-error lookup-error" role="alert">{inventoryLookupError}</div>}
@@ -739,6 +731,8 @@ function WarehousePage({ onBack, canEditWarehouse }) {
 function OrderLookup({ onBack, isAdmin }) {
   const [style, setStyle] = useState('');
   const [po, setPo] = useState('');
+  const [stockOnly, setStockOnly] = useState(false);
+  const [customer, setCustomer] = useState('');
   const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -801,12 +795,14 @@ function OrderLookup({ onBack, isAdmin }) {
 
   async function search(event) {
     event.preventDefault();
-    if (!style.trim() && !po.trim()) return;
+    if (!style.trim() && !po.trim() && !stockOnly && !customer) return;
     setSearched(true);
     setLoading(true);
     setError('');
     try {
       const query = new URLSearchParams({ style: style.trim(), po: po.trim() });
+      if (stockOnly) query.set('stockOnly', 'true');
+      if (customer) query.set('customer', customer);
       const token = localStorage.getItem('gom_token');
       const response = await fetch(`${API_ROOT}/api/orders?${query}`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -857,6 +853,10 @@ function OrderLookup({ onBack, isAdmin }) {
         <Input id="style-search" value={style} onChange={event => setStyle(event.target.value)} placeholder="Nhập hình thẻ / Style" allowClear />
         <label htmlFor="po-search">PO</label>
         <Input id="po-search" value={po} onChange={event => setPo(event.target.value)} placeholder="Nhập mã PO" allowClear />
+        <label htmlFor="lookup-stock-filter">Tồn kho</label>
+        <Select id="lookup-stock-filter" value={stockOnly ? 'in-stock' : 'all'} onChange={value => setStockOnly(value === 'in-stock')} options={[{ value: 'all', label: 'Tất cả đơn' }, { value: 'in-stock', label: 'Chỉ đơn tồn kho' }]} />
+        <label htmlFor="lookup-customer-filter">Khách hàng</label>
+        <Select id="lookup-customer-filter" value={customer || undefined} onChange={value => setCustomer(value || '')} placeholder="Tất cả khách hàng" allowClear options={['DC', 'HE', 'SK', 'CA', 'SW'].map(value => ({ value, label: value }))} />
         <Button className="search-button" type="primary" htmlType="submit" loading={loading} icon={<SearchIcon />}>{'T\u00ecm \u0111\u01a1n h\u00e0ng'}</Button>
       </form>
 
@@ -873,6 +873,290 @@ function OrderLookup({ onBack, isAdmin }) {
           loading={loading}
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={searched ? 'Chưa có dữ liệu đơn hàng để đối chiếu.' : 'Nhập hình thẻ hoặc PO để bắt đầu tra cứu.'} /> }}
         />
+      </div>
+    </section>
+  );
+}
+
+function StyleImagePage({ onBack, isAdmin }) {
+  const [style, setStyle] = useState('');
+  const [styleOptions, setStyleOptions] = useState([]);
+  const [color, setColor] = useState('');
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [imagePath, setImagePath] = useState('');
+  const [images, setImages] = useState([]);
+  const [sharedStyles, setSharedStyles] = useState([]);
+  const [colorMatches, setColorMatches] = useState([]);
+  const [searched, setSearched] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [attachingPath, setAttachingPath] = useState(false);
+  const [syncingStyle, setSyncingStyle] = useState('');
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [fileKey, setFileKey] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${API_ROOT}/api/style-images/styles`, { headers: { Authorization: `Bearer ${localStorage.getItem('gom_token')}` } })
+      .then(async response => {
+        const result = await readApiJson(response);
+        if (!response.ok) throw new Error(result.message || 'Không tải được danh sách hình thể.');
+        if (active) setStyleOptions(result.map(value => ({ value, label: value })));
+      })
+      .catch(requestError => { if (active) setError(requestError.message || 'Không tải được danh sách hình thể.'); });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!style.trim() || !color.trim()) {
+      setColorMatches([]);
+      return undefined;
+    }
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const query = new URLSearchParams({ style: style.trim(), color: color.trim() });
+        const response = await fetch(`${API_ROOT}/api/style-images/color-matches?${query}`, { headers: { Authorization: `Bearer ${localStorage.getItem('gom_token')}` } });
+        const result = await readApiJson(response);
+        if (!response.ok) throw new Error(result.message || 'Không tìm được hình thể cùng màu đế.');
+        if (active) setColorMatches(result);
+      } catch {
+        if (active) setColorMatches([]);
+      }
+    }, 250);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [style, color]);
+
+  async function searchImages(event) {
+    event?.preventDefault();
+    const normalizedStyle = style.trim();
+    if (!normalizedStyle) {
+      setError('Nhập hình thể để tìm ảnh.');
+      setImages([]);
+      return;
+    }
+    setLoading(true);
+    setError('');
+    setSuccess('');
+    setSearched(true);
+    try {
+      const query = new URLSearchParams({ style: normalizedStyle });
+      const response = await fetch(`${API_ROOT}/api/style-images?${query}`, { headers: { Authorization: `Bearer ${localStorage.getItem('gom_token')}` } });
+      const result = await readApiJson(response);
+      if (!response.ok) throw new Error(result.message || 'Không tải được ảnh theo hình thể.');
+      setImages(result.images || []);
+      setColor(result.color || '');
+      setSharedStyles(result.sharedStyles || []);
+    } catch (requestError) {
+      setImages([]);
+      setError(requestError.message || 'Không tải được ảnh theo hình thể.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function uploadImage() {
+    const file = selectedFile;
+    if (!file) return;
+    setError('');
+    setSuccess('');
+    if (!style.trim()) {
+      setError('Nhập hình thể trước khi tải ảnh lên.');
+      return;
+    }
+    if (!file.type.startsWith('image/')) {
+      setError('Chỉ chọn tệp ảnh.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setError('Ảnh không được lớn hơn 10 MB.');
+      return;
+    }
+
+    setUploading(true);
+    try {
+      const response = await fetch(`${API_ROOT}/api/style-images/upload`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem('gom_token')}`,
+          'Content-Type': 'application/octet-stream',
+          'X-Style': encodeURIComponent(style.trim()),
+          'X-Color': encodeURIComponent(color.trim()),
+          'X-File-Name': encodeURIComponent(file.name),
+          'X-Image-Type': file.type,
+        },
+        body: file,
+      });
+      const savedImage = await readApiJson(response);
+      if (!response.ok) throw new Error(savedImage.message || 'Không tải ảnh lên được.');
+      setImages(savedImage.images || []);
+      setColor(savedImage.color || '');
+      setSharedStyles(savedImage.sharedStyles || []);
+      setSearched(true);
+      setSuccess('Đã tải ảnh lên cho hình thể này.');
+      setSelectedFile(null);
+      setFileKey(value => value + 1);
+    } catch (uploadError) {
+      setError(uploadError.message || 'Không tải được ảnh lên.');
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  function selectImageFile(file) {
+    if (!file) return;
+    setError('');
+    setSuccess('');
+    if (!file.type.startsWith('image/')) return setError('Chỉ chọn tệp ảnh.');
+    if (file.size > 10 * 1024 * 1024) return setError('Ảnh không được lớn hơn 10 MB.');
+    setSelectedFile(file);
+  }
+
+  function handleImageDrop(event) {
+    event.preventDefault();
+    selectImageFile(event.dataTransfer.files?.[0]);
+  }
+
+  function handleImagePaste(event) {
+    const fileItem = Array.from(event.clipboardData?.items || []).find(item => item.kind === 'file' && item.type.startsWith('image/'));
+    const file = fileItem?.getAsFile() || Array.from(event.clipboardData?.files || []).find(item => item.type.startsWith('image/'));
+    if (!file) return;
+    event.preventDefault();
+    selectImageFile(file);
+  }
+
+  async function attachImagePath() {
+    if (!style.trim()) return setError('Nhập hình thể trước khi thêm ảnh.');
+    if (!imagePath.trim()) return setError('Dán URL hoặc path ảnh R2 trước.');
+    setAttachingPath(true);
+    setError('');
+    setSuccess('');
+    try {
+      const response = await fetch(`${API_ROOT}/api/style-images/attach-url`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${localStorage.getItem('gom_token')}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ style: style.trim(), color: color.trim(), path: imagePath.trim() }),
+      });
+      const gallery = await readApiJson(response);
+      if (!response.ok) throw new Error(gallery.message || 'Không thêm được ảnh theo đường dẫn.');
+      setImages(gallery.images || []);
+      setColor(gallery.color || '');
+      setSharedStyles(gallery.sharedStyles || []);
+      setSearched(true);
+      setImagePath('');
+      setSuccess('Đã thêm ảnh từ path vào hình thể này.');
+    } catch (attachError) {
+      setError(attachError.message || 'Không thêm được ảnh theo đường dẫn.');
+    } finally {
+      setAttachingPath(false);
+    }
+  }
+
+  async function saveStyleColor() {
+    if (!style.trim()) return setError('Nhập hình thể trước khi lưu màu sắc.');
+    setError('');
+    setSuccess('');
+    try {
+      const response = await fetch(`${API_ROOT}/api/style-images/color`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${localStorage.getItem('gom_token')}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ style: style.trim(), color: color.trim() }),
+      });
+      const result = await readApiJson(response);
+      if (!response.ok) throw new Error(result.message || 'Không lưu được màu sắc.');
+      setColor(result.color || '');
+      setImages(result.images || []);
+      setSharedStyles(result.sharedStyles || []);
+      setSuccess('Đã lưu màu sắc dùng chung cho hình thể.');
+    } catch (saveError) {
+      setError(saveError.message || 'Không lưu được màu sắc.');
+    }
+  }
+
+  async function syncStyleColor(targetStyle) {
+    if (!style.trim()) return setError('Nhập hình thể cần đồng bộ trước.');
+    setSyncingStyle(targetStyle);
+    setError('');
+    setSuccess('');
+    try {
+      const response = await fetch(`${API_ROOT}/api/style-images/sync`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${localStorage.getItem('gom_token')}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ style: style.trim(), targetStyle }),
+      });
+      const result = await readApiJson(response);
+      if (!response.ok) throw new Error(result.message || 'Không đồng bộ được hình thể.');
+      setColor(result.color || '');
+      setImages(result.images || []);
+      setSharedStyles(result.sharedStyles || []);
+      setColorMatches([]);
+      setSearched(true);
+      setSuccess(`Đã đồng bộ ảnh và màu đế với ${targetStyle}.`);
+    } catch (syncError) {
+      setError(syncError.message || 'Không đồng bộ được hình thể.');
+    } finally {
+      setSyncingStyle('');
+    }
+  }
+
+  const relatedStyles = [...new Set([...sharedStyles, ...colorMatches.flatMap(match => match.styles)])]
+    .filter(item => item !== style.trim().toUpperCase())
+    .sort();
+
+  return (
+    <section className="lookup-page style-image-page">
+      <div className="lookup-heading-row">
+        <Button className="back-button" type="text" onClick={onBack} aria-label="Quay lại">‹</Button>
+        <Typography.Title level={4} className="lookup-title">Ảnh theo hình thể</Typography.Title>
+      </div>
+      <Typography.Paragraph className="lookup-help">Chọn hoặc nhập hình thể, chọn ảnh từ máy, nhập màu sắc rồi bấm lưu.</Typography.Paragraph>
+      <form className="style-image-search" onSubmit={searchImages}>
+        <label htmlFor="style-image-style">Hình thể / Style</label>
+        <Input id="style-image-style" list="style-image-style-options" value={style} onChange={event => { setStyle(event.target.value); setColor(''); setImages([]); setSharedStyles([]); setSearched(false); setError(''); setSuccess(''); }} placeholder="Chọn hoặc nhập hình thể / Style" allowClear />
+        <datalist id="style-image-style-options">{styleOptions.map(option => <option key={option.value} value={option.value} />)}</datalist>
+        <Button className="search-button" type="primary" htmlType="submit" loading={loading} icon={<SearchIcon />}>Tìm ảnh</Button>
+      </form>
+      {isAdmin && <div className="style-image-upload">
+        <label htmlFor="style-image-file">Ảnh cho hình thể {style.trim() || '(nhập hình thể ở trên)'}</label>
+        <label htmlFor="style-image-color">Màu sắc đế</label>
+        <Input id="style-image-color" value={color} onChange={event => setColor(event.target.value)} placeholder="Nhập màu sắc" maxLength={120} />
+        <Button type="default" disabled={!style.trim()} onClick={saveStyleColor}>Lưu màu sắc</Button>
+        {colorMatches.length > 0 && <div className="style-image-color-matches">
+          <strong>Màu đế này đang có ở hình thể khác:</strong>
+          {colorMatches.map(match => <div className="style-image-color-match" key={match.style}>
+            <span>{match.styles.join(', ')} · {match.imageCount} ảnh</span>
+            <Button size="small" loading={syncingStyle === match.style} onClick={() => syncStyleColor(match.style)}>Đồng bộ với {match.style}</Button>
+          </div>)}
+        </div>}
+        <div className="style-image-dropzone" tabIndex={0} onDragOver={event => event.preventDefault()} onDrop={handleImageDrop} onPaste={handleImagePaste}>
+          <strong>Kéo thả ảnh vào đây hoặc dán ảnh (Ctrl+V)</strong>
+          <span>Hoặc chọn ảnh từ máy</span>
+          <input key={fileKey} id="style-image-file" type="file" accept="image/*" disabled={uploading} onChange={event => selectImageFile(event.target.files?.[0])} />
+          {selectedFile && <span className="style-image-file-name">Đã chọn: {selectedFile.name}</span>}
+        </div>
+        <Button type="primary" disabled={!style.trim() || !selectedFile || uploading} loading={uploading} onClick={uploadImage}>Lưu ảnh theo hình thể</Button>
+        <label htmlFor="style-image-path">Hoặc dán URL / path ảnh R2</label>
+        <Input id="style-image-path" value={imagePath} onChange={event => setImagePath(event.target.value)} placeholder="https://...r2.dev/style-images/..." />
+        <Button disabled={!style.trim() || !imagePath.trim() || attachingPath} loading={attachingPath} onClick={attachImagePath}>Thêm ảnh từ path</Button>
+        <span>Ảnh tối đa 10 MB. Ảnh được lưu trên Cloudflare R2.</span>
+      </div>}
+      {error && <div className="auth-error lookup-error" role="alert">{error}</div>}
+      {success && <div className="style-image-success" role="status">{success}</div>}
+      {searched && color && <div className="style-image-gallery-color"><strong>Màu sắc đế:</strong> {color}</div>}
+      {loading || uploading ? <div className="permission-loading"><Spin /></div> : images.length ? (
+        <>
+        <div className="style-image-grid">
+          {images.map(image => <figure className="style-image-card" key={image.id}>
+            <a href={image.url} target="_blank" rel="noreferrer"><img src={image.url} alt={`${image.style} ${image.filename}`} loading="lazy" /></a>
+            <figcaption><span>{image.filename || 'Ảnh'}</span></figcaption>
+          </figure>)}
+        </div>
+        </>
+      ) : searched && !error ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Chưa có ảnh cho hình thể này." /> : null}
+      <div className="style-image-shared-styles">
+        <strong>Hình thể có chung màu đế</strong>
+        {relatedStyles.length ? relatedStyles.map(item => <span key={item}>{item}</span>) : <span className="style-image-no-shared">{!style.trim() ? 'Chọn hoặc nhập hình thể để tra cứu.' : !color.trim() ? 'Nhập màu sắc đế để tìm hình thể dùng chung.' : 'Chưa tìm thấy hình thể nào khác dùng chung màu đế.'}</span>}
       </div>
     </section>
   );
@@ -968,6 +1252,26 @@ export default function App() {
     }
   }
 
+  async function updateStyleImagePermission(member, canUploadStyleImages) {
+    setPermissionSavingId(member.id);
+    setPermissionError('');
+    try {
+      const response = await fetch(`${API_ROOT}/api/users/${member.id}/style-image-permission`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${localStorage.getItem('gom_token')}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ canUploadStyleImages }),
+      });
+      const result = await readApiJson(response);
+      if (!response.ok) throw new Error(result.message || 'Không cập nhật được quyền quản lý ảnh.');
+      setPermissionUsers(current => current.map(user => user.id === result.id ? result : user));
+      if (user.id === result.id) setUser(current => ({ ...current, canUploadStyleImages: result.canUploadStyleImages }));
+    } catch (error) {
+      setPermissionError(error.message || 'Không cập nhật được quyền quản lý ảnh.');
+    } finally {
+      setPermissionSavingId('');
+    }
+  }
+
   useEffect(() => {
     const token = localStorage.getItem('gom_token');
     if (!token) {
@@ -1008,6 +1312,8 @@ export default function App() {
             <WarehousePage onBack={() => setPage('home')} canEditWarehouse={Boolean(user.canManageWarehouse)} />
           ) : page === 'lookup' ? (
             <OrderLookup onBack={() => setPage('home')} isAdmin={Boolean(user.isAdmin)} />
+          ) : page === 'style-images' && (user.canUploadStyleImages || user.isAdmin) ? (
+            <StyleImagePage onBack={() => setPage('home')} isAdmin={Boolean(user.isAdmin)} />
           ) : (
             <>
               <Card className="location-card" bordered={false}>
@@ -1029,7 +1335,8 @@ export default function App() {
               <nav className="home-menu" aria-label="Chức năng">
                 <Button className="menu-button" onClick={() => setPage('warehouse')}><MenuIcon>☑</MenuIcon>Kho hàng</Button>
                 <Button className="menu-button" onClick={() => setPage('lookup')}><MenuIcon>▧</MenuIcon>Tra cứu đơn hàng</Button>
-                {user.isAdmin && <Button className="menu-button" onClick={openPermissions}><MenuIcon>⚙</MenuIcon>Phân quyền sửa kho</Button>}
+                {(user.canUploadStyleImages || user.isAdmin) && <Button className="menu-button" onClick={() => setPage('style-images')}><MenuIcon>▧</MenuIcon>Ảnh theo hình thể</Button>}
+                {user.isAdmin && <Button className="menu-button" onClick={openPermissions}><MenuIcon>⚙</MenuIcon>Phân quyền tài khoản</Button>}
               </nav>
               <section className="install-section" aria-labelledby="install-title">
                 <div className="install-heading"><span>TẢI ỨNG DỤNG</span><strong id="install-title">Cài Chấm công lên điện thoại</strong></div>
@@ -1047,13 +1354,13 @@ export default function App() {
         <Modal title="Cài Chấm công trên Android" open={installHelpOpen} onCancel={() => setInstallHelpOpen(false)} footer={<Button type="primary" onClick={() => setInstallHelpOpen(false)}>Đã hiểu</Button>}>
           <p>Mở trang này bằng Chrome, chạm menu ⋮ rồi chọn “Cài đặt ứng dụng” hoặc “Thêm vào Màn hình chính”.</p>
         </Modal>
-        <Modal title="Phân quyền sửa kho hàng" open={permissionsOpen} onCancel={() => setPermissionsOpen(false)} footer={null} destroyOnClose>
-          <p className="permission-intro">Chỉ admin quản lý quyền này. Người được cấp chỉ có thể thêm, sửa hoặc xóa kệ và đơn hàng trong kho.</p>
+        <Modal title="Phân quyền" open={permissionsOpen} onCancel={() => setPermissionsOpen(false)} footer={null} destroyOnClose>
+          <p className="permission-intro">Chỉ admin quản lý các quyền này. Bật quyền tương ứng để hiện chức năng trong trang chính.</p>
           {permissionError && <div className="auth-error lookup-error" role="alert">{permissionError}</div>}
           {permissionLoading ? <div className="permission-loading"><Spin size="small" /></div> : <div className="permission-user-list">
             {permissionUsers.map(member => <div className="permission-user" key={member.id}>
               <div className="permission-user-info"><strong>{member.name}</strong><span>{member.email}</span></div>
-              <div className="permission-user-controls">{member.isAdmin && <span className="permission-admin-label">Admin</span>}<Switch checked={member.canManageWarehouse} checkedChildren="Có" unCheckedChildren="Không" loading={permissionSavingId === member.id} onChange={checked => updateWarehousePermission(member, checked)} /></div>
+              <div className="permission-user-controls permission-user-permissions">{member.isAdmin && <span className="permission-admin-label">Admin</span>}<label>Kho<Switch checked={member.canManageWarehouse} checkedChildren="Có" unCheckedChildren="Không" loading={permissionSavingId === member.id} onChange={checked => updateWarehousePermission(member, checked)} /></label><label>Tra cứu ảnh<Switch checked={member.canUploadStyleImages} checkedChildren="Có" unCheckedChildren="Không" loading={permissionSavingId === member.id} onChange={checked => updateStyleImagePermission(member, checked)} /></label></div>
             </div>)}
           </div>}
         </Modal>
