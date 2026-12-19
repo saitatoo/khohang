@@ -33,27 +33,26 @@ function normalizeStyle(value) {
   return String(value || '').trim().toUpperCase();
 }
 
+function normalizeColorText(value) {
+  return String(value || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+}
+
 function decodeHeader(value) {
   try { return decodeURIComponent(String(value || '')); } catch { return ''; }
 }
 
-function escapeRegex(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 async function galleryPayload(style) {
   const selected = await StyleImage.findOne({ style }).lean();
-  const gallery = selected?.syncedWith
-    ? await StyleImage.findOne({ style: selected.syncedWith }).lean() || selected
-    : selected;
-  const sharedStyles = gallery
-    ? await StyleImage.find({ $or: [{ style: gallery.style }, { syncedWith: gallery.style }] }).select('style').lean()
+  // A color match (or a previous sync) must not make a style lookup return
+  // another style's photos. Keep the gallery scoped to the requested style.
+  const sharedStyles = selected?.syncedWith
+    ? await StyleImage.find({ $or: [{ style: selected.syncedWith }, { syncedWith: selected.syncedWith }] }).select('style').lean()
     : [];
   return {
-    id: gallery ? String(gallery._id) : '',
+    id: selected ? String(selected._id) : '',
     style,
-    color: gallery?.color || '',
-    images: (gallery?.images || []).slice().sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt)).map(image => ({
+    color: selected?.color || '',
+    images: (selected?.images || []).slice().sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt)).map(image => ({
       id: String(image._id),
       filename: image.filename,
       url: image.url,
@@ -64,21 +63,19 @@ async function galleryPayload(style) {
 }
 
 async function addImageToGallery({ style, color, imageId, filename, url, uploadedBy }) {
-  const selected = await StyleImage.findOne({ style }).lean();
-  const rootStyle = selected?.syncedWith || style;
-  const existing = await StyleImage.findOne({ style: rootStyle }).select('images.imageId').lean();
+  const existing = await StyleImage.findOne({ style }).select('images.imageId').lean();
   if (existing?.images?.some(image => image.imageId === imageId)) return galleryPayload(style);
   const update = {
-    $setOnInsert: { style: rootStyle },
+    $setOnInsert: { style },
     $push: { images: { imageId, filename, url, uploadedBy, uploadedAt: new Date() } },
   };
   if (color) update.$set = { color };
   let gallery;
   try {
-    gallery = await StyleImage.findOneAndUpdate({ style: rootStyle }, update, { new: true, upsert: true, runValidators: true }).lean();
+    gallery = await StyleImage.findOneAndUpdate({ style }, update, { new: true, upsert: true, runValidators: true }).lean();
   } catch (error) {
     if (error.code !== 11000) throw error;
-    gallery = await StyleImage.findOneAndUpdate({ style: rootStyle }, update, { new: true, runValidators: true }).lean();
+    gallery = await StyleImage.findOneAndUpdate({ style }, update, { new: true, runValidators: true }).lean();
   }
   if (!gallery) throw new Error('Không lưu được ảnh vào hình thể.');
   return galleryPayload(style);
@@ -87,11 +84,20 @@ async function addImageToGallery({ style, color, imageId, filename, url, uploade
 router.get('/styles', requireStyleImageViewer, async (_req, res, next) => {
   try {
     const state = await OrderSyncState.findById('orders').lean();
-    const [orderStyles, imageStyles] = await Promise.all([
+    const [orderStyles, galleries] = await Promise.all([
       state?.activeVersion ? Order.distinct('normalizedStyle', { syncVersion: state.activeVersion, normalizedStyle: { $ne: '' } }) : [],
-      StyleImage.distinct('style'),
+      StyleImage.find().select('style color syncedWith images.imageId').lean(),
     ]);
-    res.json([...new Set([...orderStyles, ...imageStyles].map(normalizeStyle).filter(Boolean))].sort());
+    const styles = [...new Set([...orderStyles, ...galleries.map(gallery => gallery.style)].map(normalizeStyle).filter(Boolean))].sort();
+    res.json(styles.map(style => {
+      const gallery = galleries.find(item => item.style === style);
+      return {
+        value: style,
+        label: style,
+        hasColor: Boolean(gallery?.color?.trim()),
+        hasImages: Boolean(gallery?.images?.length),
+      };
+    }));
   } catch (error) {
     next(error);
   }
@@ -101,14 +107,20 @@ router.get('/color-matches', requireStyleImageViewer, async (req, res, next) => 
   try {
     const color = String(req.query.color || '').trim();
     const style = normalizeStyle(req.query.style);
-    if (!color) return res.json([]);
-    const roots = await StyleImage.find({ color: new RegExp(`^${escapeRegex(color)}$`, 'i'), syncedWith: { $in: ['', null] } }).select('style color images').lean();
+    const normalizedColor = normalizeColorText(color);
+    if (!normalizedColor) return res.json([]);
+    const candidates = await StyleImage.find({ color: { $nin: ['', null] }, syncedWith: { $in: ['', null] } }).select('style color images').lean();
+    // The color field can contain a long material/specification string. Offer
+    // saved colors as the user types instead of requiring an exact full match.
+    const roots = candidates.filter(root => normalizeColorText(root.color).includes(normalizedColor));
     const matches = [];
     for (const root of roots) {
       const styles = await StyleImage.find({ $or: [{ style: root.style }, { syncedWith: root.style }] }).select('style').lean();
       const names = [...new Set(styles.map(item => item.style))].sort();
-      if (names.includes(style)) continue;
-      matches.push({ style: root.style, color: root.color, styles: names, imageCount: root.images?.length || 0 });
+      // A style is not a match for itself. Only mark it synced when it is a
+      // member of a different style's gallery, not merely because it is root.
+      if (root.style === style) continue;
+      matches.push({ style: root.style, color: root.color, styles: names, imageCount: root.images?.length || 0, alreadySynced: names.includes(style) });
     }
     res.json(matches);
   } catch (error) {
@@ -121,7 +133,7 @@ router.put('/color', requireAdmin, async (req, res, next) => {
     const style = normalizeStyle(req.body?.style);
     const color = String(req.body?.color || '').trim();
     if (!style || style.length > 80) return res.status(400).json({ message: 'Hình thể cần có từ 1 đến 80 ký tự.' });
-    if (color.length > 120) return res.status(400).json({ message: 'Màu sắc không được vượt quá 120 ký tự.' });
+    if (color.length > 500) return res.status(400).json({ message: 'Màu sắc không được vượt quá 500 ký tự.' });
     const selected = await StyleImage.findOne({ style }).lean();
     const rootStyle = selected?.syncedWith || style;
     await StyleImage.findOneAndUpdate(
@@ -190,7 +202,7 @@ router.post('/attach-url', requireAdmin, async (req, res, next) => {
     const color = String(req.body?.color || '').trim();
     const rawPath = String(req.body?.path || '').trim();
     if (!style || style.length > 80) return res.status(400).json({ message: 'Hình thể cần có từ 1 đến 80 ký tự.' });
-    if (color.length > 120) return res.status(400).json({ message: 'Màu sắc không được vượt quá 120 ký tự.' });
+    if (color.length > 500) return res.status(400).json({ message: 'Màu sắc không được vượt quá 500 ký tự.' });
     if (!rawPath) return res.status(400).json({ message: 'Dán đường dẫn ảnh R2 vào trước.' });
 
     const publicBase = new URL(r2PublicBaseUrl());
@@ -235,7 +247,7 @@ router.post('/upload', requireAdmin, express.raw({ type: 'application/octet-stre
     const contentType = String(req.get('x-image-type') || '').toLowerCase();
     const extensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'image/avif': 'avif', 'image/heic': 'heic', 'image/heif': 'heif' };
     if (!style || style.length > 80) return res.status(400).json({ message: 'Hình thể cần có từ 1 đến 80 ký tự.' });
-    if (color.length > 120) return res.status(400).json({ message: 'Màu sắc không được vượt quá 120 ký tự.' });
+    if (color.length > 500) return res.status(400).json({ message: 'Màu sắc không được vượt quá 500 ký tự.' });
     if (!req.body?.length) return res.status(400).json({ message: 'Vui lòng chọn ảnh từ máy.' });
     if (!extensions[contentType]) return res.status(400).json({ message: 'Định dạng ảnh chưa được hỗ trợ.' });
 

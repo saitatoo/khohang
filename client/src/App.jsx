@@ -152,6 +152,8 @@ function WarehousePage({ onBack, canEditWarehouse }) {
   const [inventoryLookupOpen, setInventoryLookupOpen] = useState(false);
   const [inventoryLookupPo, setInventoryLookupPo] = useState('');
   const [inventoryLookupStyle, setInventoryLookupStyle] = useState('');
+  const [inventoryLookupStockOnly, setInventoryLookupStockOnly] = useState(false);
+  const [inventoryLookupCustomer, setInventoryLookupCustomer] = useState('');
   const [inventoryLookupResults, setInventoryLookupResults] = useState([]);
   const [inventoryLookupBusy, setInventoryLookupBusy] = useState(false);
   const [inventoryLookupError, setInventoryLookupError] = useState('');
@@ -499,7 +501,9 @@ function WarehousePage({ onBack, canEditWarehouse }) {
   async function searchInventoryOrders(event) {
     event.preventDefault();
     const params = new URLSearchParams({ po: inventoryLookupPo.trim(), style: inventoryLookupStyle.trim() });
-    if (!inventoryLookupPo.trim() && !inventoryLookupStyle.trim()) {
+    if (inventoryLookupStockOnly) params.set('stockOnly', 'true');
+    if (inventoryLookupCustomer) params.set('customer', inventoryLookupCustomer);
+    if (!inventoryLookupPo.trim() && !inventoryLookupStyle.trim() && !inventoryLookupStockOnly && !inventoryLookupCustomer) {
       setInventoryLookupError('Nhập PO, Hình thể hoặc chọn bộ lọc để tìm đơn hàng.');
       setInventoryLookupResults([]);
       return;
@@ -673,6 +677,12 @@ function WarehousePage({ onBack, canEditWarehouse }) {
           <Input id="inventory-style-search" value={inventoryLookupStyle} onChange={event => setInventoryLookupStyle(event.target.value)} placeholder="Nhập Hình thể / Style" allowClear />
           <label htmlFor="inventory-po-search">PO</label>
           <Input id="inventory-po-search" value={inventoryLookupPo} onChange={event => setInventoryLookupPo(event.target.value)} placeholder="Nhập mã PO" allowClear />
+          <div className="lookup-filter-group">
+            <label htmlFor="inventory-stock-filter">Tồn kho</label>
+            <Select id="inventory-stock-filter" value={inventoryLookupStockOnly ? 'in-stock' : 'all'} onChange={value => setInventoryLookupStockOnly(value === 'in-stock')} options={[{ value: 'all', label: 'Tất cả đơn' }, { value: 'in-stock', label: 'Chỉ đơn tồn kho' }]} />
+            <label htmlFor="inventory-customer-filter">Khách hàng</label>
+            <Select id="inventory-customer-filter" value={inventoryLookupCustomer || undefined} onChange={value => setInventoryLookupCustomer(value || '')} placeholder="Tất cả khách hàng" allowClear options={['DC', 'HE', 'SK', 'CA', 'SW'].map(value => ({ value, label: value }))} />
+          </div>
           <Button className="search-button" type="primary" htmlType="submit" loading={inventoryLookupBusy} icon={<SearchIcon />}>Tìm</Button>
         </form>}
         {inventoryLookupError && <div className="auth-error lookup-error" role="alert">{inventoryLookupError}</div>}
@@ -853,10 +863,12 @@ function OrderLookup({ onBack, isAdmin }) {
         <Input id="style-search" value={style} onChange={event => setStyle(event.target.value)} placeholder="Nhập hình thẻ / Style" allowClear />
         <label htmlFor="po-search">PO</label>
         <Input id="po-search" value={po} onChange={event => setPo(event.target.value)} placeholder="Nhập mã PO" allowClear />
-        <label htmlFor="lookup-stock-filter">Tồn kho</label>
-        <Select id="lookup-stock-filter" value={stockOnly ? 'in-stock' : 'all'} onChange={value => setStockOnly(value === 'in-stock')} options={[{ value: 'all', label: 'Tất cả đơn' }, { value: 'in-stock', label: 'Chỉ đơn tồn kho' }]} />
-        <label htmlFor="lookup-customer-filter">Khách hàng</label>
-        <Select id="lookup-customer-filter" value={customer || undefined} onChange={value => setCustomer(value || '')} placeholder="Tất cả khách hàng" allowClear options={['DC', 'HE', 'SK', 'CA', 'SW'].map(value => ({ value, label: value }))} />
+        <div className="lookup-filter-group">
+          <label htmlFor="lookup-stock-filter">Tồn kho</label>
+          <Select id="lookup-stock-filter" value={stockOnly ? 'in-stock' : 'all'} onChange={value => setStockOnly(value === 'in-stock')} options={[{ value: 'all', label: 'Tất cả đơn' }, { value: 'in-stock', label: 'Chỉ đơn tồn kho' }]} />
+          <label htmlFor="lookup-customer-filter">Khách hàng</label>
+          <Select id="lookup-customer-filter" value={customer || undefined} onChange={value => setCustomer(value || '')} placeholder="Tất cả khách hàng" allowClear options={['DC', 'HE', 'SK', 'CA', 'SW'].map(value => ({ value, label: value }))} />
+        </div>
         <Button className="search-button" type="primary" htmlType="submit" loading={loading} icon={<SearchIcon />}>{'T\u00ecm \u0111\u01a1n h\u00e0ng'}</Button>
       </form>
 
@@ -882,6 +894,7 @@ function StyleImagePage({ onBack, isAdmin }) {
   const [style, setStyle] = useState('');
   const [styleOptions, setStyleOptions] = useState([]);
   const [color, setColor] = useState('');
+  const [colorDirty, setColorDirty] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [imagePath, setImagePath] = useState('');
   const [images, setImages] = useState([]);
@@ -902,7 +915,7 @@ function StyleImagePage({ onBack, isAdmin }) {
       .then(async response => {
         const result = await readApiJson(response);
         if (!response.ok) throw new Error(result.message || 'Không tải được danh sách hình thể.');
-        if (active) setStyleOptions(result.map(value => ({ value, label: value })));
+        if (active) setStyleOptions(result);
       })
       .catch(requestError => { if (active) setError(requestError.message || 'Không tải được danh sách hình thể.'); });
     return () => { active = false; };
@@ -947,6 +960,7 @@ function StyleImagePage({ onBack, isAdmin }) {
       if (!response.ok) throw new Error(result.message || 'Không tải được ảnh theo hình thể.');
       setImages(result.images || []);
       setColor(result.color || '');
+      setColorDirty(false);
       setSharedStyles(result.sharedStyles || []);
     } catch (requestError) {
       setImages([]);
@@ -992,6 +1006,7 @@ function StyleImagePage({ onBack, isAdmin }) {
       if (!response.ok) throw new Error(savedImage.message || 'Không tải ảnh lên được.');
       setImages(savedImage.images || []);
       setColor(savedImage.color || '');
+      setColorDirty(false);
       setSharedStyles(savedImage.sharedStyles || []);
       setSearched(true);
       setSuccess('Đã tải ảnh lên cho hình thể này.');
@@ -1042,6 +1057,7 @@ function StyleImagePage({ onBack, isAdmin }) {
       if (!response.ok) throw new Error(gallery.message || 'Không thêm được ảnh theo đường dẫn.');
       setImages(gallery.images || []);
       setColor(gallery.color || '');
+      setColorDirty(false);
       setSharedStyles(gallery.sharedStyles || []);
       setSearched(true);
       setImagePath('');
@@ -1066,6 +1082,7 @@ function StyleImagePage({ onBack, isAdmin }) {
       const result = await readApiJson(response);
       if (!response.ok) throw new Error(result.message || 'Không lưu được màu sắc.');
       setColor(result.color || '');
+      setColorDirty(false);
       setImages(result.images || []);
       setSharedStyles(result.sharedStyles || []);
       setSuccess('Đã lưu màu sắc dùng chung cho hình thể.');
@@ -1088,6 +1105,7 @@ function StyleImagePage({ onBack, isAdmin }) {
       const result = await readApiJson(response);
       if (!response.ok) throw new Error(result.message || 'Không đồng bộ được hình thể.');
       setColor(result.color || '');
+      setColorDirty(false);
       setImages(result.images || []);
       setSharedStyles(result.sharedStyles || []);
       setColorMatches([]);
@@ -1113,20 +1131,22 @@ function StyleImagePage({ onBack, isAdmin }) {
       <Typography.Paragraph className="lookup-help">Chọn hoặc nhập hình thể, chọn ảnh từ máy, nhập màu sắc rồi bấm lưu.</Typography.Paragraph>
       <form className="style-image-search" onSubmit={searchImages}>
         <label htmlFor="style-image-style">Hình thể / Style</label>
-        <Input id="style-image-style" list="style-image-style-options" value={style} onChange={event => { setStyle(event.target.value); setColor(''); setImages([]); setSharedStyles([]); setSearched(false); setError(''); setSuccess(''); }} placeholder="Chọn hoặc nhập hình thể / Style" allowClear />
-        <datalist id="style-image-style-options">{styleOptions.map(option => <option key={option.value} value={option.value} />)}</datalist>
+        <Select id="style-image-style" className="style-image-select" mode="combobox" value={style} onChange={value => { setStyle(value || ''); if (!colorDirty) setColor(''); setImages([]); setSharedStyles([]); setSearched(false); setError(''); setSuccess(''); }} options={styleOptions} optionFilterProp="label" optionRender={option => <span className={`style-image-style-option${option.data.hasColor && option.data.hasImages ? ' complete' : ''}`}><span>{option.data.label}</span>{option.data.hasColor && option.data.hasImages && <small>Đã có màu và ảnh</small>}</span>} placeholder="Chọn hoặc nhập hình thể / Style" allowClear showSearch />
         <Button className="search-button" type="primary" htmlType="submit" loading={loading} icon={<SearchIcon />}>Tìm ảnh</Button>
       </form>
       {isAdmin && <div className="style-image-upload">
         <label htmlFor="style-image-file">Ảnh cho hình thể {style.trim() || '(nhập hình thể ở trên)'}</label>
         <label htmlFor="style-image-color">Màu sắc đế</label>
-        <Input id="style-image-color" value={color} onChange={event => setColor(event.target.value)} placeholder="Nhập màu sắc" maxLength={120} />
+        <div className="style-image-color-edit">
+          <Input id="style-image-color" value={color} onChange={event => { setColor(event.target.value); setColorDirty(true); }} placeholder="Nhập màu sắc" maxLength={500} />
+          <Button disabled={!color} onClick={() => { setColor(''); setColorDirty(true); }}>Xóa text</Button>
+        </div>
         <Button type="default" disabled={!style.trim()} onClick={saveStyleColor}>Lưu màu sắc</Button>
         {colorMatches.length > 0 && <div className="style-image-color-matches">
           <strong>Màu đế này đang có ở hình thể khác:</strong>
           {colorMatches.map(match => <div className="style-image-color-match" key={match.style}>
-            <span>{match.styles.join(', ')} · {match.imageCount} ảnh</span>
-            <Button size="small" loading={syncingStyle === match.style} onClick={() => syncStyleColor(match.style)}>Đồng bộ với {match.style}</Button>
+            <span><strong>{match.color}</strong><br />Dùng ở: {match.styles.join(', ')} · {match.imageCount} ảnh</span>
+            {match.alreadySynced ? <small className="style-image-already-synced">Đã đồng bộ chung màu và ảnh</small> : <Button size="small" loading={syncingStyle === match.style} onClick={() => syncStyleColor(match.style)}>Đồng bộ với {match.style}</Button>}
           </div>)}
         </div>}
         <div className="style-image-dropzone" tabIndex={0} onDragOver={event => event.preventDefault()} onDrop={handleImageDrop} onPaste={handleImagePaste}>

@@ -10,7 +10,7 @@ const styleImageItemSchema = new mongoose.Schema({
 
 const styleImageSchema = new mongoose.Schema({
   style: { type: String, required: true, trim: true, uppercase: true, maxlength: 80, unique: true },
-  color: { type: String, default: '', trim: true, maxlength: 120 },
+  color: { type: String, default: '', trim: true, maxlength: 500 },
   syncedWith: { type: String, default: '', trim: true, uppercase: true, index: true },
   images: { type: [styleImageItemSchema], default: [] },
 }, { timestamps: true });
