@@ -3,13 +3,41 @@ import express from 'express';
 import Order from '../models/Order.js';
 import OrderSyncState from '../models/OrderSyncState.js';
 import { requireAdmin, requireAuth } from '../middleware/requireAuth.js';
-import { getOrderSyncStatus, normalizeOrderValue, syncUploadedOrders } from '../services/orderSync.js';
+import { appendOrderSyncBatch, beginOrderSync, finishOrderSync, getOrderSyncStatus, normalizeOrderValue, syncUploadedOrders } from '../services/orderSync.js';
 
 const router = Router();
 
 router.get('/sync/status', requireAuth, requireAdmin, async (_req, res, next) => {
   try {
     res.json(await getOrderSyncStatus());
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/sync/start', requireAuth, requireAdmin, async (req, res, next) => {
+  try {
+    const fileName = String(req.body?.fileName || 'orders.xlsx');
+    if (!fileName.toLowerCase().endsWith('.xlsx')) {
+      return res.status(400).json({ message: 'Chỉ hỗ trợ file Excel .xlsx.' });
+    }
+    res.json(await beginOrderSync(fileName));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/sync/batch', requireAuth, requireAdmin, express.json({ limit: '1mb' }), async (req, res, next) => {
+  try {
+    res.json(await appendOrderSyncBatch(String(req.body?.version || ''), req.body?.orders));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/sync/finish', requireAuth, requireAdmin, async (req, res, next) => {
+  try {
+    res.json(await finishOrderSync(String(req.body?.version || ''), Number(req.body?.rowCount)));
   } catch (error) {
     next(error);
   }

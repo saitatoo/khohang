@@ -128,6 +128,73 @@ export async function getOrderSyncStatus() {
   return publicStatus(await OrderSyncState.findById('orders').lean());
 }
 
+export async function beginOrderSync(fileName) {
+  const version = randomUUID();
+  const current = await OrderSyncState.findById('orders').lean();
+  if (current?.pendingVersion) {
+    await Order.deleteMany({ syncVersion: current.pendingVersion });
+  }
+  await OrderSyncState.findByIdAndUpdate('orders', {
+    $set: { pendingVersion: version, pendingFileName: fileName },
+    $setOnInsert: { enabled: false },
+  }, { upsert: true });
+  return { version };
+}
+
+export async function appendOrderSyncBatch(version, orders) {
+  const state = await OrderSyncState.findById('orders').select('pendingVersion pendingFileName').lean();
+  if (!state || state.pendingVersion !== version) {
+    const error = new Error('Phiên đồng bộ đã hết hạn. Vui lòng chọn file và thử lại.');
+    error.status = 409;
+    throw error;
+  }
+  if (!Array.isArray(orders) || !orders.length || orders.length > 250) {
+    const error = new Error('Mỗi lô đồng bộ phải có từ 1 đến 250 dòng.');
+    error.status = 400;
+    throw error;
+  }
+  const operations = orders.map(order => ({
+    updateOne: {
+      filter: { syncVersion: version, rowNumber: order.rowNumber },
+      update: { $set: { ...order, syncVersion: version, sourceFileId: state.pendingFileName } },
+      upsert: true,
+    },
+  }));
+  await Order.bulkWrite(operations, { ordered: true });
+  return { saved: orders.length };
+}
+
+export async function finishOrderSync(version, rowCount) {
+  const state = await OrderSyncState.findById('orders').select('pendingVersion pendingFileName').lean();
+  if (!state || state.pendingVersion !== version) {
+    const error = new Error('Phiên đồng bộ đã hết hạn. Vui lòng chọn file và thử lại.');
+    error.status = 409;
+    throw error;
+  }
+  const savedCount = await Order.countDocuments({ syncVersion: version });
+  if (!Number.isInteger(rowCount) || savedCount !== rowCount || rowCount < 1) {
+    const error = new Error(`Dữ liệu gửi lên chưa đủ (${savedCount}/${rowCount || 0} dòng). Hãy đồng bộ lại file.`);
+    error.status = 400;
+    throw error;
+  }
+  const result = await OrderSyncState.findByIdAndUpdate('orders', {
+    $set: {
+      activeVersion: version,
+      sourceFileId: state.pendingFileName,
+      sourceFileName: state.pendingFileName,
+      sourceModifiedTime: '',
+      syncedAt: new Date(),
+      lastCheckedAt: new Date(),
+      rowCount,
+      lastError: '',
+      pendingVersion: '',
+      pendingFileName: '',
+    },
+  }, { new: true }).lean();
+  await Order.deleteMany({ syncVersion: { $nin: [version] } });
+  return publicStatus(result);
+}
+
 async function saveOrders(orders, fileName) {
   try {
     const version = randomUUID();

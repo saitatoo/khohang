@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
 import { Button, Card, ConfigProvider, Dropdown, Empty, Input, Modal, Popconfirm, QRCode, Select, Spin, Switch, Table, Typography } from 'antd';
+import { parseOrderWorkbook } from './orderWorkbook';
 
 // The frontend and API share one origin on Vercel, so API requests use /api directly.
 const API_ROOT = '';
@@ -750,6 +751,7 @@ function OrderLookup({ onBack, isAdmin }) {
   const [source, setSource] = useState(null);
   const [syncStatus, setSyncStatus] = useState(null);
   const [syncBusy, setSyncBusy] = useState(false);
+  const [syncProgress, setSyncProgress] = useState('');
   const [syncError, setSyncError] = useState('');
   const [excelFile, setExcelFile] = useState(null);
 
@@ -780,19 +782,38 @@ function OrderLookup({ onBack, isAdmin }) {
   async function uploadExcel() {
     if (!excelFile) return;
     setSyncBusy(true);
+    setSyncProgress('Đang đọc file Excel…');
     setSyncError('');
     try {
-      const response = await fetch(`${API_ROOT}/api/orders/sync/upload`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem('gom_token')}`,
-          'Content-Type': 'application/octet-stream',
-          'X-File-Name': encodeURIComponent(excelFile.name),
-        },
-        body: excelFile,
+      const orders = await parseOrderWorkbook(excelFile);
+      const headers = {
+        Authorization: `Bearer ${localStorage.getItem('gom_token')}`,
+        'Content-Type': 'application/json',
+      };
+      const startResponse = await fetch(`${API_ROOT}/api/orders/sync/start`, {
+        method: 'POST', headers, body: JSON.stringify({ fileName: excelFile.name }),
       });
-      const result = await readApiJson(response);
-      if (!response.ok) throw new Error(result.message || 'Không thể đồng bộ file Excel.');
+      const started = await readApiJson(startResponse);
+      if (!startResponse.ok) throw new Error(started.message || 'Không thể bắt đầu đồng bộ.');
+      const batchSize = 200;
+      const batchCount = Math.ceil(orders.length / batchSize);
+      for (let offset = 0; offset < orders.length; offset += batchSize) {
+        const batchNumber = Math.floor(offset / batchSize) + 1;
+        setSyncProgress(`Đang ghi lô ${batchNumber}/${batchCount}…`);
+        const response = await fetch(`${API_ROOT}/api/orders/sync/batch`, {
+          method: 'POST', headers,
+          body: JSON.stringify({ version: started.version, orders: orders.slice(offset, offset + batchSize) }),
+        });
+        const result = await readApiJson(response);
+        if (!response.ok) throw new Error(result.message || `Không thể ghi lô ${batchNumber}.`);
+      }
+      setSyncProgress('Đang hoàn tất và cập nhật dữ liệu tra cứu…');
+      const finishResponse = await fetch(`${API_ROOT}/api/orders/sync/finish`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ version: started.version, rowCount: orders.length }),
+      });
+      const result = await readApiJson(finishResponse);
+      if (!finishResponse.ok) throw new Error(result.message || 'Không thể hoàn tất đồng bộ.');
       setSyncStatus(result);
       setSource({ name: result.sourceFileName, syncedAt: result.syncedAt });
       setExcelFile(null);
@@ -800,6 +821,7 @@ function OrderLookup({ onBack, isAdmin }) {
       setSyncError(requestError.message || 'Không thể đồng bộ file Excel.');
     } finally {
       setSyncBusy(false);
+      setSyncProgress('');
     }
   }
 
@@ -854,6 +876,7 @@ function OrderLookup({ onBack, isAdmin }) {
         <div className="drive-sync-actions">
           <input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={event => setExcelFile(event.target.files?.[0] || null)} />
           <Button type="primary" disabled={!excelFile} loading={syncBusy} onClick={uploadExcel}>Đồng bộ file Excel</Button>
+          {syncProgress && <div className="sync-progress" role="status">{syncProgress}</div>}
         </div>
         {syncError && <div className="auth-error lookup-error" role="alert">{syncError}</div>}
       </div>}

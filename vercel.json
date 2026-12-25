@@ -4,7 +4,7 @@
   "outputDirectory": "client/dist",
   "functions": {
     "api/handler.js": {
-      "maxDuration": 15
+      "maxDuration": 60
     }
   },
   "rewrites": [

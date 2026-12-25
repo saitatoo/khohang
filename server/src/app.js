@@ -30,7 +30,7 @@ if (allowedOrigins.length) {
     callback(new Error('Origin is not allowed by CORS.'));
   } }));
 }
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
 app.use('/api/auth', authRoutes);
 app.use('/api/items', itemRoutes);
