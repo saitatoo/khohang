@@ -132,6 +132,7 @@ function WarehousePage({ onBack, canEditWarehouse }) {
   const [selectedShelfId, setSelectedShelfId] = useState('');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadProgress, setLoadProgress] = useState(0);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [dialog, setDialog] = useState('');
@@ -207,14 +208,25 @@ function WarehousePage({ onBack, canEditWarehouse }) {
 
   async function loadShelves() {
     setLoading(true);
+    setLoadProgress(0);
     try {
       const headers = { Authorization: `Bearer ${token()}` };
-      const [kho1Response, kho2Response, zeroOrdersResponse] = await Promise.all([
-        fetch(`${API_ROOT}/api/warehouses?warehouse=Kho%201`, { headers }),
-        fetch(`${API_ROOT}/api/warehouses?warehouse=Kho%202`, { headers }),
-        fetch(`${API_ROOT}/api/orders/warehouse-zero-orders`, { headers }),
+      let completedRequests = 0;
+      const loadRequest = async url => {
+        const response = await fetch(url, { headers });
+        const result = await readApiJson(response);
+        completedRequests += 1;
+        setLoadProgress(Math.round((completedRequests / 3) * 100));
+        return { response, result };
+      };
+      const [kho1, kho2, zeroOrders] = await Promise.all([
+        loadRequest(`${API_ROOT}/api/warehouses?warehouse=Kho%201`),
+        loadRequest(`${API_ROOT}/api/warehouses?warehouse=Kho%202`),
+        loadRequest(`${API_ROOT}/api/orders/warehouse-zero-orders`),
       ]);
-      const [kho1Result, kho2Result, zeroOrdersResult] = await Promise.all([readApiJson(kho1Response), readApiJson(kho2Response), readApiJson(zeroOrdersResponse)]);
+      const { response: kho1Response, result: kho1Result } = kho1;
+      const { response: kho2Response, result: kho2Result } = kho2;
+      const { response: zeroOrdersResponse, result: zeroOrdersResult } = zeroOrders;
       if (!kho1Response.ok) throw new Error(kho1Result.message || 'Không tải được danh sách kệ Kho 1.');
       if (!kho2Response.ok) throw new Error(kho2Result.message || 'Không tải được danh sách kệ Kho 2.');
       if (!zeroOrdersResponse.ok) throw new Error(zeroOrdersResult.message || 'Không tải được trạng thái đơn hàng.');
@@ -636,7 +648,10 @@ function WarehousePage({ onBack, canEditWarehouse }) {
           <div className="warehouse-door-label">Cửa ra vào</div>
           <div className="warehouse-main-aisles">{shelves.slice(0, 2).map(renderShelfCard)}</div>
         </>}
-        {loading ? <div className="warehouse-loading">Đang tải kệ...</div> : selectedShelf ? <>
+        {loading ? <div className="warehouse-loading" role="status" aria-live="polite">
+          <span>Đang tải dữ liệu kho... {loadProgress}%</span>
+          <progress className="warehouse-load-progress" value={loadProgress} max="100" aria-label={`Đã tải ${loadProgress}%`} />
+        </div> : selectedShelf ? <>
           <div className="warehouse-rack-title">Sơ đồ kệ <strong>{selectedShelf.code}</strong></div>
           <div className="warehouse-slot-hint">Chọn ô để xem đơn hàng; một ô có thể chứa nhiều đơn.</div>
           {selectedPositions.length > 0 && <div className="warehouse-selection-actions">
